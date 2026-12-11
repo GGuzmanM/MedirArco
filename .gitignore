@@ -1,0 +1,8 @@
+node_modules
+dist
+*.tsbuildinfo
+
+# Escaneos: nunca van al repositorio (los reales son datos de pacientes; los de prueba se generan
+# con npm run escaneos-prueba)
+*.stl
+pruebas/salida
