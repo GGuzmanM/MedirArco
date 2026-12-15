@@ -1,8 +1,14 @@
-node_modules
-dist
+node_modules/
+dist/
+instalador/
+*.exe
+*.blockmap
 *.tsbuildinfo
 
-# Escaneos: nunca van al repositorio (los reales son datos de pacientes; los de prueba se generan
-# con npm run escaneos-prueba)
+# Llave privada y archivos de licencia (nunca subir al repositorio)
+scripts/llave_privada.pem
+*.lic
+
+# Escaneos STL (datos de pacientes o pruebas locales)
 *.stl
-pruebas/salida
+pruebas/salida/

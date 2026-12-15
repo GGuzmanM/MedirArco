@@ -389,6 +389,10 @@ export function PanelEscaneo() {
           </ul>
         </details>
       </section>
+
+      <footer className="border-t border-linea pt-2.5 text-center text-[11px] text-suave">
+        Medir Arco · by: Don Carlos y Ernesto
+      </footer>
     </aside>
   )
 }
