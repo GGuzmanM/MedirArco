@@ -1,13 +1,12 @@
-import type { ReactNode } from 'react'
-import { INFO_TIPO, type Pie, type TipoPie } from '../tipos'
+import { useMemo, type ReactNode } from 'react'
+import type { Pie } from '../tipos'
 import { escalaMm, useEscaneo, valorMm, type Medida, type Unidad } from './estado'
-import { CLASES, clasificar, GRUPOS, ORDEN_GRUPOS, rangoClase, type Grupo } from './medicion'
+import { archIndex, CLASES_AI, clasificarAI, CORTES_AI, GRUPOS, INFO_AI, ORDEN_GRUPOS, type TipoAI } from './medicion'
 import { NOMBRE_PIE, ORDEN_PIES, PANELES, panel } from './paneles'
 
 /**
- * Panel de Medir Arco: grupo del paciente, resultado de cada pie (altura del arco, índice y tipo
- * de pie), medidas, tabla de rangos y opciones. El tipo de pie usa la misma escala que el Visor
- * de Pisada (plano G3 a cavo G3): allí se elige a mano el que sale aquí.
+ * Panel de Medir Arco: grupo del paciente, resultado de cada pie (Arch Index de la huella y tipo
+ * de pie según Cavanagh y Rodgers: cavo, normal o plano), medidas, tabla de rangos y opciones.
  */
 
 const NOMBRE_MEDIDA: Record<Medida['tipo'], string> = { altura: 'Altura desde suelo', vertical: 'Cota vertical', distancia: 'Distancia' }
@@ -22,8 +21,8 @@ function Seccion({ titulo, children }: { titulo: string; children: ReactNode }) 
   )
 }
 
-function Insignia({ tipo, largo }: { tipo: TipoPie; largo?: boolean }) {
-  const info = INFO_TIPO[tipo]
+function Insignia({ tipo, largo }: { tipo: TipoAI; largo?: boolean }) {
+  const info = INFO_AI[tipo]
   return (
     <span
       className="inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold tracking-wide"
@@ -34,87 +33,104 @@ function Insignia({ tipo, largo }: { tipo: TipoPie; largo?: boolean }) {
   )
 }
 
-/** Barra de colores con la posición del índice (más alto = más cavo). */
-function BarraIndice({ grupo, indice, k }: { grupo: Grupo; indice: number; k: number }) {
-  const c = GRUPOS[grupo].cortes
-  const max = c[5] + 3
-  const limites = [0, ...c, max]
-  const pos = Math.min(100, Math.max(0, (indice / max) * 100))
+/** Escala de la barra del Arch Index (0 a 0,40). */
+const MAX_AI = 0.4
+
+/** Barra de colores con la posición del índice (más bajo = más cavo, más alto = más plano). */
+function BarraIndice({ indice, k }: { indice: number; k: number }) {
+  const limites = [0, ...CORTES_AI, MAX_AI]
+  const pos = Math.min(100, Math.max(0, (indice / MAX_AI) * 100))
   return (
     <div className="mt-2">
       <div className="relative flex h-2 rounded-full">
-        {CLASES.map((t, n) => (
+        {CLASES_AI.map((t, n) => (
           <div
             key={t}
-            title={INFO_TIPO[t].nombre}
+            title={`${INFO_AI[t].nombre} (${INFO_AI[t].rango})`}
             className="h-full first:rounded-l-full last:rounded-r-full"
-            style={{ width: `${((limites[n + 1] - limites[n]) / max) * 100}%`, background: INFO_TIPO[t].color, opacity: n === k ? 1 : 0.4 }}
+            style={{ width: `${((limites[n + 1] - limites[n]) / MAX_AI) * 100}%`, background: INFO_AI[t].color, opacity: n === k ? 1 : 0.4 }}
           />
         ))}
         <div className="absolute -top-1 h-4 w-[3px] -translate-x-1/2 rounded-sm bg-tinta shadow-[0_0_0_2px_white]" style={{ left: `${pos}%` }} />
       </div>
       <div className="mt-1 flex justify-between text-[10.5px] text-suave">
-        <span>Plano</span>
-        <span>Neutro</span>
         <span>Cavo</span>
+        <span>Normal</span>
+        <span>Plano</span>
       </div>
     </div>
   )
 }
 
-/** Medida de altura con la que se clasifica cada pie: la elegida, o la última. */
-function medidaDeAltura(medidas: Medida[], seleccion: number | null) {
-  const alturas = medidas.filter((m) => m.tipo !== 'distancia')
-  return alturas.find((m) => m.id === seleccion) ?? alturas[alturas.length - 1] ?? null
+/** Arch Index de la huella de un pie (o null si no hay archivo o no se detecta la huella). */
+function useArchIndex(lado: Pie) {
+  const archivo = useEscaneo((s) => s.archivos[lado])
+  const escala = useEscaneo((s) => escalaMm(s.opciones))
+  // Se recalcula al cargar, girar o cambiar unidades (setArchivo crea un objeto nuevo)
+  return useMemo(() => {
+    const malla = PANELES[lado]?.malla
+    return archivo && malla ? archIndex(malla.geometry, escala) : null
+  }, [archivo, escala, lado])
 }
 
-/** Clasificación de un pie (o null si falta archivo, medida o grupo). */
-export function resultadoPie(lado: Pie) {
-  const s = useEscaneo.getState()
-  const archivo = s.archivos[lado]
-  const m = medidaDeAltura(s.medidas[lado], s.seleccion)
-  if (!archivo || !m || !s.grupo) return null
-  return clasificar(s.grupo, valorMm(m, escalaMm(s.opciones)), archivo.tamMm[0])
-}
+const fmtAI = (v: number) => v.toFixed(3).replace('.', ',')
+const cm2 = (mm2: number) => (mm2 / 100).toFixed(1).replace('.', ',')
 
 function TarjetaResultado({ lado }: { lado: Pie }) {
   const archivo = useEscaneo((s) => s.archivos[lado])
-  const medidas = useEscaneo((s) => s.medidas[lado])
-  const seleccion = useEscaneo((s) => s.seleccion)
   const grupo = useEscaneo((s) => s.grupo)
-  const escala = useEscaneo((s) => escalaMm(s.opciones))
-  const m = medidaDeAltura(medidas, seleccion)
+  const ai = useArchIndex(lado)
   let cuerpo: ReactNode
   if (!archivo) cuerpo = <div className="text-[12.5px] text-suave">Sin archivo cargado.</div>
-  else if (!m) cuerpo = <div className="text-[12.5px] text-suave">Sin medida de altura. Usa “Arco automático” o “Altura desde suelo”.</div>
+  else if (!ai)
+    cuerpo = (
+      <div className="text-[12.5px] text-suave">
+        No se detectó la huella (planta a 2 mm del suelo o menos). Revisa la orientación y las unidades del archivo.
+      </div>
+    )
   else {
-    const valor = valorMm(m, escala)
-    const c = grupo ? clasificar(grupo, valor, archivo.tamMm[0]) : null
+    const c = clasificarAI(ai.indice)
+    const total = ai.areas[0] + ai.areas[1] + ai.areas[2]
     cuerpo = (
       <>
-        <div className="text-[11.5px] text-suave">
-          #{medidas.indexOf(m) + 1} · {m.auto ? <span className="font-medium text-acento">Arco automático</span> : NOMBRE_MEDIDA[m.tipo]}
+        <div className="text-[11.5px] text-suave">Arch Index (Cavanagh)</div>
+        <div className="text-[24px] leading-tight font-bold tabular-nums">{fmtAI(ai.indice)}</div>
+        <div className="mt-1">
+          <Insignia tipo={c.tipo} largo />
         </div>
-        <div className="text-[24px] leading-tight font-bold tabular-nums">
-          {fmt(valor)} <small className="text-[13px] font-medium text-suave">mm</small>
+        <BarraIndice indice={ai.indice} k={c.k} />
+        <div className="mt-1.5 grid grid-cols-3 gap-1 text-center text-[11px] text-suave tabular-nums">
+          <div>
+            Talón
+            <br />
+            <b className="text-tinta">{cm2(ai.areas[0])} cm²</b>
+          </div>
+          <div>
+            Mediopié
+            <br />
+            <b className="text-tinta">{cm2(ai.areas[1])} cm²</b>
+          </div>
+          <div>
+            Antepié
+            <br />
+            <b className="text-tinta">{cm2(ai.areas[2])} cm²</b>
+          </div>
         </div>
-        {!c ? (
-          <span className="mt-1 inline-block rounded-full bg-fondo px-2 py-0.5 text-[11px] text-suave">Marca el grupo del paciente para clasificar</span>
-        ) : (
-          <>
-            <div className="text-[12px] text-suave tabular-nums">
-              Índice del arco: <b className="text-tinta">{c.indice.toFixed(1)} %</b> · largo {archivo.tamMm[0].toFixed(0)} mm
-            </div>
-            <div className="mt-1">
-              <Insignia tipo={c.tipo} largo />
-            </div>
-            <BarraIndice grupo={grupo!} indice={c.indice} k={c.k} />
-            {GRUPOS[grupo!].pequeno && (c.k === 1 || c.k === 2) && (
-              <div className="mt-1.5 text-[11.5px] text-suave">
-                En niños pequeños, un pie plano leve suele ser fisiológico (el arco termina de formarse hacia los 6–8 años).
-              </div>
-            )}
-          </>
+        <div className="mt-1 text-[11px] text-suave tabular-nums">
+          Huella sin dedos: {cm2(total)} cm² · largo {ai.largoMm.toFixed(0)} mm
+          {ai.dedosMm2 > 0 && <> · dedos quitados {cm2(ai.dedosMm2)} cm²</>}
+        </div>
+        {ai.dedoGordo?.levantado && (
+          <div className="mt-1.5 rounded-lg border border-[#e8842a]/60 bg-[#e8842a]/10 px-2 py-1.5 text-[11.5px] text-tinta">
+            <b>Dedo gordo levantado (Windlass)</b> · {ai.dedoGordo.alturaMm.toFixed(0)} mm del suelo. Al levantarlo sube el arco: el Arch
+            Index tiende a subestimar el pie plano. Para clasificar, usa un escaneo con el pie apoyado normal.
+          </div>
+        )}
+        {grupo && grupo !== 'adulto' && grupo !== 'mayor' && (
+          <div className="mt-1.5 text-[11.5px] text-suave">
+            Los cortes de Cavanagh se estudiaron en adultos.
+            {GRUPOS[grupo].pequeno && ' En niños pequeños un pie plano suele ser fisiológico (el arco termina de formarse hacia los 6–8 años).'}
+          </div>
         )}
       </>
     )
@@ -129,31 +145,33 @@ function TarjetaResultado({ lado }: { lado: Pie }) {
   )
 }
 
+function DiferenciaAI() {
+  const D = useArchIndex('D')
+  const I = useArchIndex('I')
+  if (!D || !I) return null
+  const d = I.indice - D.indice
+  return (
+    <div className="rounded-xl border border-linea px-3 py-2 text-[12.5px]">
+      Diferencia de Arch Index I − D:{' '}
+      <b className="tabular-nums">
+        {d >= 0 ? '+' : ''}
+        {fmtAI(d)}
+      </b>
+    </div>
+  )
+}
+
 function Resultados() {
   const modo = useEscaneo((s) => s.opciones.modo)
   const ladoUnico = useEscaneo((s) => s.opciones.ladoUnico)
-  const medidas = useEscaneo((s) => s.medidas)
-  const seleccion = useEscaneo((s) => s.seleccion)
-  const escala = useEscaneo((s) => escalaMm(s.opciones))
   // Mismo orden que los paneles: izquierdo, derecho
   const lados: Pie[] = modo === 2 ? ORDEN_PIES : [ladoUnico]
-  const mD = medidaDeAltura(medidas.D, seleccion)
-  const mI = medidaDeAltura(medidas.I, seleccion)
-
   return (
     <div className="flex flex-col gap-2">
       {lados.map((l) => (
         <TarjetaResultado key={l} lado={l} />
       ))}
-      {modo === 2 && mD && mI && (
-        <div className="rounded-xl border border-linea px-3 py-2 text-[12.5px]">
-          Diferencia I − D:{' '}
-          <b className="tabular-nums">
-            {valorMm(mI, escala) - valorMm(mD, escala) >= 0 ? '+' : ''}
-            {fmt(valorMm(mI, escala) - valorMm(mD, escala))} mm
-          </b>
-        </div>
-      )}
+      {modo === 2 && <DiferenciaAI />}
     </div>
   )
 }
@@ -161,8 +179,6 @@ function Resultados() {
 function ListaMedidas() {
   const medidas = useEscaneo((s) => s.medidas)
   const seleccion = useEscaneo((s) => s.seleccion)
-  const grupo = useEscaneo((s) => s.grupo)
-  const archivos = useEscaneo((s) => s.archivos)
   const escala = useEscaneo((s) => escalaMm(s.opciones))
   const seleccionar = useEscaneo((s) => s.seleccionar)
   const borrar = useEscaneo((s) => s.borrarMedida)
@@ -174,38 +190,32 @@ function ListaMedidas() {
         <div key={l}>
           <h3 className="m-0 mb-1 text-[11.5px] font-semibold text-suave">{NOMBRE_PIE[l]}</h3>
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
-            {medidas[l].map((m, k) => {
-              const v = valorMm(m, escala)
-              const archivo = archivos[l]
-              const c = m.tipo !== 'distancia' && grupo && archivo ? clasificar(grupo, v, archivo.tamMm[0]) : null
-              return (
-                <li
-                  key={m.id}
-                  onClick={() => seleccionar(m.id)}
-                  className={`grid cursor-pointer grid-cols-[1fr_auto_auto] items-center gap-2 rounded-lg border px-2 py-1 ${
-                    m.id === seleccion ? 'border-[#e8842a]' : 'border-transparent bg-fondo/60 hover:border-linea'
-                  }`}
-                >
-                  <div>
-                    <div className="text-[11px] text-suave">
-                      #{k + 1} · {m.auto ? <span className="text-acento">Arco automático</span> : NOMBRE_MEDIDA[m.tipo]}
-                    </div>
-                    <div className="text-[12.5px] font-semibold tabular-nums">{fmt(v)} mm</div>
+            {medidas[l].map((m, k) => (
+              <li
+                key={m.id}
+                onClick={() => seleccionar(m.id)}
+                className={`grid cursor-pointer grid-cols-[1fr_auto] items-center gap-2 rounded-lg border px-2 py-1 ${
+                  m.id === seleccion ? 'border-[#e8842a]' : 'border-transparent bg-fondo/60 hover:border-linea'
+                }`}
+              >
+                <div>
+                  <div className="text-[11px] text-suave">
+                    #{k + 1} · {m.auto ? <span className="text-acento">Arco automático</span> : NOMBRE_MEDIDA[m.tipo]}
                   </div>
-                  {c ? <Insignia tipo={c.tipo} /> : <span />}
-                  <button
-                    title="Borrar"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      borrar(m.id)
-                    }}
-                    className="cursor-pointer px-1 text-[16px] text-suave hover:text-[#dc4f47]"
-                  >
-                    ×
-                  </button>
-                </li>
-              )
-            })}
+                  <div className="text-[12.5px] font-semibold tabular-nums">{fmt(valorMm(m, escala))} mm</div>
+                </div>
+                <button
+                  title="Borrar"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    borrar(m.id)
+                  }}
+                  className="cursor-pointer px-1 text-[16px] text-suave hover:text-[#dc4f47]"
+                >
+                  ×
+                </button>
+              </li>
+            ))}
           </ul>
         </div>
       ))}
@@ -214,49 +224,34 @@ function ListaMedidas() {
 }
 
 function TablaRangos() {
-  const grupo = useEscaneo((s) => s.grupo)
   const activo = useEscaneo((s) => s.activo)
   const archivos = useEscaneo((s) => s.archivos)
-  // La fila marcada sigue a la medida elegida
-  useEscaneo((s) => s.medidas)
-  useEscaneo((s) => s.seleccion)
-  if (!grupo) return <p className="mt-2 mb-0 text-[12px] text-suave">Marca el grupo del paciente para ver sus rangos.</p>
-  const lado = archivos[activo] ? activo : archivos.D ? 'D' : archivos.I ? 'I' : null
-  const largo = lado ? archivos[lado]!.tamMm[0] : null
-  const res = lado ? resultadoPie(lado) : null
-  const pct = ([a, b]: [number | null, number | null]) => (a == null ? `< ${b}` : b == null ? `> ${a}` : `${a} – ${b}`) + ' %'
-  const mm = ([a, b]: [number | null, number | null]) => {
-    const f = (v: number) => ((v * largo!) / 100).toFixed(1)
-    return a == null ? `< ${f(b!)}` : b == null ? `> ${f(a)}` : `${f(a)} – ${f(b!)}`
-  }
+  const lado: Pie = archivos[activo] ? activo : archivos.D ? 'D' : 'I'
+  const ai = useArchIndex(lado)
+  const res = ai ? clasificarAI(ai.indice) : null
   return (
     <>
       <table className="mt-2 w-full border-collapse text-[11.5px] tabular-nums">
         <thead>
           <tr className="text-left text-suave">
-            <th className="border-b border-linea px-1 py-1 font-semibold">{GRUPOS[grupo].nombre}</th>
-            <th className="border-b border-linea px-1 py-1 font-semibold">Índice</th>
-            {largo && <th className="border-b border-linea px-1 py-1 font-semibold">mm*</th>}
+            <th className="border-b border-linea px-1 py-1 font-semibold">Tipo</th>
+            <th className="border-b border-linea px-1 py-1 font-semibold">Arch Index</th>
           </tr>
         </thead>
         <tbody>
-          {CLASES.map((t, k) => (
-            <tr key={t} style={res?.k === k ? { background: `color-mix(in srgb, ${INFO_TIPO[t].color} 12%, transparent)` } : undefined}>
-              <td className="border-b border-linea/60 px-1 py-1 font-semibold" style={{ color: INFO_TIPO[t].color }}>
-                {INFO_TIPO[t].corto}
+          {CLASES_AI.map((t, k) => (
+            <tr key={t} style={res?.k === k ? { background: `color-mix(in srgb, ${INFO_AI[t].color} 12%, transparent)` } : undefined}>
+              <td className="border-b border-linea/60 px-1 py-1 font-semibold" style={{ color: INFO_AI[t].color }}>
+                {INFO_AI[t].nombre}
               </td>
-              <td className="border-b border-linea/60 px-1 py-1">{pct(rangoClase(grupo, k))}</td>
-              {largo && <td className="border-b border-linea/60 px-1 py-1">{mm(rangoClase(grupo, k))}</td>}
+              <td className="border-b border-linea/60 px-1 py-1">{INFO_AI[t].rango}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      {largo && lado && (
-        <p className="mt-1 mb-0 text-[10.5px] text-suave">
-          * Para el {NOMBRE_PIE[lado].toLowerCase()} (largo {largo.toFixed(1)} mm).
-        </p>
-      )}
-      <p className="mt-1 mb-0 text-[10.5px] text-[#c46a1f]">Valores propuestos, pendientes de validación clínica. Escaneo de pie (con carga).</p>
+      <p className="mt-1 mb-0 text-[10.5px] text-suave">
+        Cavanagh y Rodgers (1987). Mismos cortes para todas las edades. Escaneo de pie (con carga).
+      </p>
     </>
   )
 }
@@ -275,8 +270,6 @@ export function PanelEscaneo() {
   const setGrupo = useEscaneo((s) => s.setGrupo)
   const opciones = useEscaneo((s) => s.opciones)
   const setOpciones = useEscaneo((s) => s.setOpciones)
-  const hayMedidas = useEscaneo((s) => s.medidas.D.length + s.medidas.I.length > 0)
-  const falta = !grupo && hayMedidas
 
   const nuevoPaciente = () => {
     if (!confirm('¿Empezar con un paciente nuevo? Se quitan los escaneos y las medidas.')) return
@@ -297,9 +290,7 @@ export function PanelEscaneo() {
               className={`flex cursor-pointer flex-col items-start rounded-[10px] border px-2.5 py-1.5 text-left transition-colors ${
                 grupo === g
                   ? 'border-acento bg-acento-suave'
-                  : falta
-                    ? 'border-[#e8842a]/70 bg-fondo/40 hover:border-[#e8842a]'
-                    : 'border-linea bg-fondo/40 hover:border-suave/50'
+                  : 'border-linea bg-fondo/40 hover:border-suave/50'
               }`}
             >
               <b className="text-[12.5px] font-semibold">{GRUPOS[g].titulo}</b>
@@ -376,15 +367,16 @@ export function PanelEscaneo() {
             </li>
             <li>
               <b className="text-tinta">Arco automático (M):</b> busca el punto más alto de la planta del arco interno. Revisa que la cota quede en
-              el arco; si no, bórrala y mide a mano con “Altura desde suelo”.
+              el arco; si no, bórrala y mide a mano con “Altura desde suelo”. La altura es un dato aparte: no cambia la clasificación.
             </li>
             <li>
               <b className="text-tinta">Esc</b> cancela, <b className="text-tinta">Supr</b> borra la medida elegida, <b className="text-tinta">Ctrl+Z</b>{' '}
               deshace.
             </li>
             <li>
-              <b className="text-tinta">Clasificación:</b> índice del arco = altura del arco ÷ largo del pie × 100, según el grupo del paciente.
-              Supone un escaneo de pie (con carga).
+              <b className="text-tinta">Clasificación:</b> Arch Index (Cavanagh y Rodgers) = área del tercio medio de la huella ÷ área de
+              la huella sin dedos. Cavo ≤ 0,21, normal 0,21–0,26, plano ≥ 0,26. La huella es la planta a 2 mm del suelo o menos; supone
+              un escaneo de pie (con carga) y con los dedos apoyados: si el dedo gordo está levantado (Windlass) aparece un aviso.
             </li>
           </ul>
         </details>
